@@ -12,7 +12,7 @@ INSTANTHMR_COMMIT=6b187eada5cf1deac6a2eaa1a85edcad7bfba660
 export UV_LINK_MODE=copy PATH="$HOME/.local/bin:$PATH"
 
 apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg git curl ca-certificates libgl1 libglib2.0-0
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg git curl ca-certificates libgl1 libglib2.0-0 libegl1 libgles2
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
 
 if [ ! -x "$ENVS/mediapipe/bin/python" ]; then
