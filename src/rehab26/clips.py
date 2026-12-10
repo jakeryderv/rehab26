@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 
 FPS = 30
+EXERCISE_NAME = {1: "Arm abduction", 2: "Arm VW", 3: "Push-ups", 4: "Leg abduction", 5: "Leg lunge", 6: "Squat",
+                 7: "Shoulder extension"}
 FIELDS = ["dataset", "clip_id", "row", "video_id", "rep", "exercise_id", "person", "cam", "first_frame", "last_frame",
           "correct", "video"]
 

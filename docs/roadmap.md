@@ -20,21 +20,25 @@ project asks the follow-up questions:
 - [x] Run `notebooks/06_sam3d_all_exercises.ipynb`: MediaPipe vs SAM 3D Body on all three exercises, with
       accuracy by exercise, viewing angle and error type, and one camera against two (averaged
       predictions). Write its findings.
-- [ ] Choose the final configuration from the development participants only.
-- [ ] Evaluate once on the held-out participant.
-- [ ] Error analysis of 5 to 10 failure cases.
-- [ ] Applied demonstration on new data.
+- [x] `capstone.ipynb` scope, data and Part A (separability). The notebook is scoped to the end-user
+      setting: one uncalibrated phone camera, viewpoint not controlled
+      (see `docs/pose_estimation_taxonomy.md`).
+- [x] Pose extraction for three more models (RTMPose, MotionBERT, InstantHMR), giving five models and eight
+      pose sources.
+- [x] `capstone.ipynb` Part A (agreement across cameras, models and time) and Part B (separability on all
+      eight pose sources, ending in a template-based detector scored as accuracy).
+- [x] `capstone.ipynb` Part C (generalization): seen person, unseen person with and without per-session
+      normalization, model and pose source chosen from the development participants, one evaluation on the
+      held-out participant, viewpoint and error analysis, conclusions.
+- [ ] Applied demonstration on a new phone recording (placeholder in C9).
 - [ ] Related Work section, at least three papers.
 - [ ] Presentation and final report.
 
 ## Follow-up work (after the capstone)
 
-- **Reproduce the paper's separability analysis.** Notebook 06 answers the viewpoint and two-camera
-  questions with classification accuracy; this step is only needed to put numbers on the paper's own scale
-  (their 16.9% and 13.1% are gains in separability, not accuracy). Rebuild the per-sequence template (time-warped mean and
-  confidence band over the paper's fifteen features) and the separability score. First match the paper's
-  MediaPipe table to confirm the reimplementation, then swap in SAM 3D Body poses (2D and 3D) and compare
-  the viewpoint curve with their single-camera and two-camera results.
+- **Separability analysis.** Done as Part A of `capstone.ipynb`: the dataset paper's method rebuilt,
+  checked against its published MediaPipe table, and rerun with SAM 3D Body. Triangulation, RUMPL and
+  YOLO26 were left out.
 - **Personalized to stranger.** Put the paper's personalized setting, per-recording normalization and the
   fully unseen setting on one scale.
 - **Second dataset.** The Zenodo record says this dataset continues record 13305825, believed to be

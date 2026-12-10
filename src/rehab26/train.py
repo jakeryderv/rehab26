@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
 
-from .data import EX_INDEX
+EX_INDEX = {1: 0, 6: 1, 7: 2}     # default: the three REHAB26 exercises
 from .models import Augment, build_model, fit_scaler
 
 
@@ -50,7 +50,7 @@ def train_model(kind, seq, meta, train_idx, val_idx, seed, config=None, augment=
     history = pd.DataFrame(dict(epoch=np.arange(1, config.epochs + 1), train_loss=fit.history["loss"],
                                 val_loss=fit.history["val_loss"], val_acc=fit.history["val_acc"]))
     logits = model.predict(x_val, batch_size=512, verbose=0).ravel()
-    return history, 1 / (1 + np.exp(-logits)), model
+    return history, 1 / (1 + np.exp(-np.clip(logits, -50, 50))), model
 
 
 def run_condition(name, kind, seq, meta, folds, seeds=(0, 1, 2), config=None, augment=None, verbose=True):

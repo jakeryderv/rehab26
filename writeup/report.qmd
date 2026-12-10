@@ -1,0 +1,196 @@
+---
+title: "What Limits Judging Rehabilitation Exercises From One Phone Camera? Pose, Viewpoint, or Person"
+author: "Jake Van Slyke"
+date: "December 10, 2026"
+date-format: "MMMM D, YYYY"
+format:
+  pdf:
+    documentclass: article
+    pdf-engine: xelatex
+    mainfont: "Times New Roman"
+    fontsize: 12pt
+    geometry: margin=1in
+    linestretch: 2
+    number-sections: false
+    colorlinks: false
+    fig-pos: "tbp"
+    tbl-cap-location: top
+    fig-cap-location: top
+    include-in-header:
+      text: |
+        % Title page: fill these two in. Left empty, the line is omitted.
+        \newcommand{\affil}{University of Oklahoma}   % department and university
+        \newcommand{\instr}{Dr. Butt}   % instructor
+        \usepackage{fancyhdr}\pagestyle{fancy}\fancyhf{}\fancyhead[R]{\thepage}\renewcommand{\headrulewidth}{0pt}
+        \usepackage{float}\usepackage{booktabs}\usepackage{etoolbox}
+        \usepackage{caption}\captionsetup{labelfont=bf,labelsep=newline,justification=raggedright,singlelinecheck=false,font={stretch=1.1}}
+        \AtBeginEnvironment{longtable}{\singlespacing\small}
+        \AtBeginEnvironment{tabular}{\singlespacing\small}
+        \setlength{\parindent}{0.5in}
+        \makeatletter\renewcommand{\maketitle}{\begin{center}\vspace*{1.5in}{\bfseries\@title\par}\vspace{1em}\@author\par \if\relax\detokenize\expandafter{\affil}\relax\else\affil\par\fi AAI 5303: Deep Learning I\par \if\relax\detokenize\expandafter{\instr}\relax\else\instr\par\fi \@date\end{center}\thispagestyle{fancy}\newpage}\makeatother
+bibliography: references.bib
+csl: apa.csl
+---
+
+# Introduction and Problem Statement
+
+A patient doing prescribed exercises at home has no therapist watching. A phone camera could fill that gap by telling the patient whether each repetition was done correctly. The setting is restrictive: one uncalibrated camera, placed roughly, at whatever angle it ends up. Software for this task first estimates the body's pose from the video and then judges the pose. Published results show that it works poorly for people the system has not seen before, and one comparison found that replacing the camera with laboratory motion capture barely helped [@katikar2026].
+
+This project asks one question: what limits the judgment of exercise correctness from a single camera, the pose, the viewpoint, or the person? The answer matters because each cause has a different remedy. If the pose model puts the joints in the wrong place, the remedy is a better pose model. If the camera sees the movement from a poor angle, the remedy is advice on where to put the phone. If people simply move differently from one another, the remedy is a system fitted to each patient. The project measures how much each one costs, in points of balanced accuracy at telling a correct repetition from an incorrect one.
+
+The applied extension of the project is a comparison across two datasets and three pose sources. It tests a recent body-model pose method against an established baseline and against motion capture, and it tests whether a classifier trained on one dataset works on another.
+
+# Related Work
+
+Automated assessment of rehabilitation exercises from skeleton data is an established field. Reviews describe a progression from hand-built template measures to deep networks that score a movement sequence directly [@liao2020; @hakim2020]. Most of the deep learning work was evaluated on a small number of datasets recorded with depth sensors or motion capture, chiefly UI-PRMD [@vakanski2018] and KIMORE [@capecci2019]. A recent benchmark compared convolutional, recurrent, graph and transformer models on many such datasets, but evaluated each dataset separately [@ismailfawaz2025]; the one cross-dataset test found covers a single squat exercise on depth-sensor skeletons [@zheng2026].
+
+Work with ordinary video depends on pose estimation. Keypoint models such as BlazePose, distributed as MediaPipe Pose, run in real time on phones and give 2D joints with an estimated depth [@bazarevsky2020]. The REHAB24-6 dataset pairs two cameras with marker-based motion capture so that such estimates can be checked, and its authors name depth as the main weakness of the estimators they compared [@cernek2024; @cernek2025]. On the same dataset, @katikar2026 detected incorrect repetitions for unseen people with a balanced accuracy of only 58% from MediaPipe poses, against 60% when motion capture replaced the camera, and @chen2026 found that apparent gains from feature choices shrink under stricter evaluation. The REHAB26-ViewAngles dataset records correct and incorrect repetitions from many orientations; its authors show that camera placement changes how well mistakes can be told apart and that a well-placed 2D view often beats single-camera 3D estimation [@janosova2026]. They judge exercises by similarity to the same patient's reference repetitions [@janosova2024] and argue that a model trained on other people does not suit rehabilitation [@janosova2026].
+
+Three questions remain open. First, the accuracy and viewpoint findings were obtained with keypoint estimators, while methods that fit a full body model have only recently become fast enough for phones [@adjel2026; @yang2026]; no study was found that tests them on rehabilitation exercises. Second, the evidence that people rather than poses limit the judgment comes from one dataset and hand-built features, not from learned sequence models. Third, no test was found of a correctness classifier across two datasets of ordinary video. This project addresses each: it compares InstantHMR with MediaPipe Pose against motion capture and across viewpoints, trains deep classifiers on seen and unseen people with motion capture as a third pose source, and tests transfer between the two datasets.
+
+# Dataset
+
+The project uses two public datasets from the same research group (@tbl-data). REHAB24-6 [@cernek2024] contains ten people performing six exercises, filmed by two cameras at right angles, with motion capture of 26 joints recorded at the same time. REHAB26-ViewAngles [@janosova2026] contains five people performing three exercises at eleven body orientations in front of three cameras, which gives 29 distinct viewing angles, and labels each incorrect repetition with one of five named mistakes for its exercise. Two exercises, arm abduction and squat, appear in both. Neither dataset is enough alone: one has ground truth but few angles, and the other has many angles but no ground truth and only five people.
+
+| | REHAB24-6 | REHAB26-ViewAngles |
+|:--|:--|:--|
+| People | 10 | 5 |
+| Exercises | 6 | 3 |
+| Repetitions | 1,072 | 1,665 |
+| Clips (repetition × camera) | 2,144 | 4,995 |
+| Viewing angles | 2 cameras at right angles | 29, from −90° to 90° |
+| Ground-truth pose | Motion capture | None |
+| Labels | Correct or incorrect | Correct, or one of five named mistakes |
+
+: The two datasets {#tbl-data}
+
+The unit of analysis is a clip: one repetition seen by one camera. Both classes are well represented in both datasets (53% of REHAB24-6 clips and 50% of REHAB26-ViewAngles clips are correct), so accuracy alone would be a usable but incomplete measure; balanced accuracy is used throughout. Preprocessing was the same for every pose source. Each source was reduced to the twelve joints that all of them share. For the classifiers, the 3D joints were centred on the hips, scaled by trunk length, turned about the vertical so the person faces forward at the start of the repetition, and resampled to 64 time steps. These steps remove position, body size, viewpoint and speed as far as the pose is right. Fifteen REHAB24-6 repetitions with flagged motion capture were excluded for every source.
+
+# Methodology
+
+Two pose models were run on every frame of every clip, about 693,000 frames each. MediaPipe Pose [@bazarevsky2020] is the established baseline: a keypoint model that estimates depth for each joint directly. InstantHMR [@adjel2026] fits a full body model and reads the joints off it; it is distilled from SAM 3D Body [@yang2026] and is reported to run live on a phone. Motion capture from REHAB24-6 serves as a third pose source, the ceiling a perfect pose model would reach.
+
+The analysis has three parts, one per candidate limit. The pose part compares each model with motion capture on REHAB24-6 by 2D position (as a percentage of the person's height), 3D position after the best rigid fit with scaling, and eight joint angles. The viewpoint part re-implements the separability measure of @janosova2026 on REHAB26-ViewAngles. For each person, exercise and orientation it builds a tolerance band from the correct repetitions on fifteen joint-angle features and scores how far each mistake falls outside the band. A simple detector expresses the result as accuracy: it compares each person with their own correct repetitions, with its threshold chosen on the other four people.
+
+The person part trains deep learning classifiers in Keras to label a clip correct or incorrect. Three architectures were compared. A multilayer perceptron sees only summary statistics of each coordinate over the repetition. A one-dimensional convolutional network sees the sequence through three convolution blocks over time. A bidirectional gated recurrent network with attention pooling sees the sequence through two recurrent layers. Each model also receives the exercise identity, and each was trained for 30 epochs with the AdamW optimizer under three random seeds.
+
+# Baseline Model
+
+The baseline combines the established pose model with the simplest classifier: the multilayer perceptron on MediaPipe Pose, tested on unseen people. Two published figures give further reference points: on REHAB24-6, a detector built on joint-angle ranges reached a balanced accuracy of 58% for unseen people from MediaPipe poses and 60% from motion capture [@katikar2026]. On REHAB26-ViewAngles, the mean separability reported for MediaPipe is 0.503 [@janosova2026]; this project's re-implementation gives 0.501, which confirms that the viewpoint analysis starts from the published result.
+
+# Experimental Design
+
+Each experiment changes one thing. The pose experiment changes the pose model and compares it with motion capture. The viewpoint experiment changes the viewing angle for each pose model. The person experiments change who the classifier was trained on: *seen people* splits repetitions into five folds so that every person is in both training and test, and is the reference point; *unseen people* leaves one person out; *pose source* does the same on REHAB24-6 from motion capture or from one camera; *across datasets* trains on one dataset and tests on the other, on the two shared exercises; and *pooled* adds the second dataset to training. All scores are balanced accuracy, the mean of the accuracy on correct and on incorrect repetitions, computed for each test person and reported as the mean and standard deviation across people. Both cameras' views of a repetition always stay on the same side of a split.
+
+# Results
+
+## Pose
+
+InstantHMR is closer to motion capture than MediaPipe Pose on every measure (@tbl-pose), and for all ten people. The gap is widest at the arm: the elbow angle is off by 21° for MediaPipe and 9° for InstantHMR. Recording conditions (camera, lighting, a second person in frame) changed the errors less than the choice of model did. The MediaPipe figures agree with those published by @katikar2026.
+
+| Measure | MediaPipe Pose | InstantHMR |
+|:--|:--|:--|
+| 2D position (% of height) | 3.0 ± 0.5 | 2.3 ± 0.3 |
+| 3D position (mm) | 87.4 ± 6.0 | 60.3 ± 7.0 |
+| Joint angle (degrees) | 13.7 ± 1.7 | 7.5 ± 1.0 |
+
+: Error against motion capture on REHAB24-6, mean ± standard deviation across ten people {#tbl-pose}
+
+
+## Viewpoint
+
+A poor viewing angle costs MediaPipe about nine points of accuracy and InstantHMR about four (@tbl-view). The published finding that 2D beats 3D holds for MediaPipe and reverses for InstantHMR, whose 3D poses score highest for all five people. The earlier result therefore reflects unreliable depth in MediaPipe, not a lack of value in depth. The worst views are those that hide the working arm.
+
+| Pose source | Separability | Accuracy | Best view | Worst view | Cost of worst view |
+|:--|:--|:--|:--|:--|:--|
+| MediaPipe 2D | 0.508 | 86.6 | 89.6 | 80.7 | 8.9 |
+| MediaPipe 3D | 0.479 | 89.0 | 92.7 | 84.5 | 8.3 |
+| InstantHMR 2D | 0.537 | 87.3 | 88.9 | 85.1 | 3.8 |
+| InstantHMR 3D | 0.596 | 91.0 | 93.0 | 88.3 | 4.8 |
+
+: Separability and balanced accuracy (%) of the same-person detector on REHAB26-ViewAngles {#tbl-view}
+
+
+## Person
+
+The baseline, the multilayer perceptron on MediaPipe poses, reaches 69% on unseen REHAB24-6 people. All three classifiers reach 86% to 94% on people they have seen and 66% to 72% on people they have not (@tbl-person, @fig-person). The loss is 18 points on REHAB24-6 and 22 on REHAB26-ViewAngles, averaged over pose models and classifiers, and it is never below 16. The three architectures agree within a few points on every condition, although one sees only summary statistics and two see the whole sequence. Architecture is therefore not the limit.
+
+| Dataset and pose model | People | MLP | 1D CNN | BiGRU |
+|:--|:--|:--|:--|:--|
+| REHAB24-6, MediaPipe | Seen | 85.7 ± 3.8 | 86.9 ± 2.0 | 85.9 ± 3.3 |
+| | Unseen | 69.1 ± 4.7 | 67.1 ± 4.4 | 66.2 ± 2.9 |
+| REHAB24-6, InstantHMR | Seen | 88.7 ± 4.9 | 89.3 ± 2.8 | 89.4 ± 5.0 |
+| | Unseen | 72.0 ± 9.6 | 72.0 ± 9.3 | 71.0 ± 9.5 |
+| REHAB26, MediaPipe | Seen | 87.8 ± 1.6 | 90.0 ± 2.2 | 88.4 ± 2.3 |
+| | Unseen | 68.2 ± 6.8 | 70.0 ± 6.9 | 69.0 ± 7.7 |
+| REHAB26, InstantHMR | Seen | 93.1 ± 2.8 | 93.7 ± 1.4 | 93.6 ± 1.9 |
+| | Unseen | 66.9 ± 10.0 | 71.3 ± 6.6 | 69.1 ± 8.1 |
+
+: Balanced accuracy (%) for seen and unseen people, mean ± standard deviation across people {#tbl-person}
+
+![Balanced accuracy for people seen in training (filled) and unseen people (open). The number is the loss in points.](../docs/figures/capstone/partc_1.png){#fig-person width=85%}
+
+Perfect poses would not close this gap (@tbl-source). With motion capture as input the classifiers reach 74% on unseen people. InstantHMR is one to two points behind that on average over the two cameras, and MediaPipe is five to eight points behind. Testing on the other dataset costs more again: 58% to 67%, against 67% to 72% for unseen REHAB24-6 people on the same two exercises. Adding the second dataset to training raises scores by one to five points.
+
+| Condition (unseen people) | MLP | 1D CNN | BiGRU |
+|:--|:--|:--|:--|
+| Motion capture | 74.3 ± 5.9 | 74.2 ± 8.0 | 74.2 ± 9.5 |
+| InstantHMR, one camera (mean of two) | 73.4 | 71.8 | 71.9 |
+| MediaPipe, one camera (mean of two) | 69.1 | 67.4 | 66.3 |
+| Train REHAB26, test REHAB24-6, InstantHMR | 62.2 ± 6.7 | 65.9 ± 5.4 | 65.0 ± 5.9 |
+| Train REHAB24-6, test REHAB26, InstantHMR | 59.5 ± 5.7 | 58.3 ± 3.4 | 57.9 ± 3.4 |
+| REHAB24-6 alone, shared exercises, InstantHMR | 72.4 ± 7.4 | 70.0 ± 7.9 | 71.5 ± 8.3 |
+| REHAB26 added to training, InstantHMR | 76.9 ± 10.3 | 73.5 ± 11.0 | 72.3 ± 8.8 |
+
+: Balanced accuracy (%) by pose source on REHAB24-6, and across datasets {#tbl-source}
+
+@tbl-costs places the three costs side by side. The person costs about 20 points, the viewpoint four to nine, and the pose one to eight.
+
+| Candidate limit | Cost (points) | How it was measured |
+|:--|:--|:--|
+| Person | 18 to 22 | Seen against unseen people, both datasets |
+| Viewpoint | 4 to 9 | Best against worst viewing angle, REHAB26-ViewAngles |
+| Pose | 1 to 8 | Motion capture against a pose model, REHAB24-6 |
+
+: The cost of each candidate limit in points of balanced accuracy {#tbl-costs}
+
+# Error Analysis
+
+The REHAB26-ViewAngles labels name each mistake, so the errors of the unseen-person classifiers can be broken down (InstantHMR poses, three classifiers averaged). Most named mistakes are caught: twelve of the fifteen are judged correctly at least 77% of the time, from 96.5% for an arm held forward in arm abduction down to 62.3% for an arm held to the side in shoulder extension. The weak point is the correct repetition, accepted only 49% to 59% of the time. A new person's normal movement looks like a mistake to a model trained on other people. Viewing angle matters little here: accuracy for unseen people ranges only from 66% to 72% across angle groups.
+
+
+@tbl-failures lists the most confident failure for each person and exercise, limited to the worst eight. In every case all three classifiers and all three seeds agreed on the wrong answer with a probability near 1. Six of the eight are correct repetitions judged incorrect, spread over four people, all three exercises and viewing angles from −90° to 70°. The two missed mistakes are both "arm to side" in shoulder extension, the mistake detected least well overall; it moves the arm sideways out of the plane of the exercise, a small change in the joint positions. On REHAB24-6 the leg lunge is at chance for unseen people (51%) with either pose model, so for that exercise the classifier has learned nothing that carries over between people.
+
+| Clip | Person | Exercise | Viewing angle | Truth | Predicted |
+|:--|:--|:--|:--|:--|:--|
+| r1584_c3 | Vasil | Shoulder extension | 70° | Correct | Incorrect |
+| r0897_c1 | Terka | Squat | −10° | Correct | Incorrect |
+| r1543_c3 | Terka | Shoulder extension | 0° | Correct | Incorrect |
+| r0548_c1 | Vasil | Arm abduction | −90° | Correct | Incorrect |
+| r0191_c3 | Mima | Arm abduction | 30° | Correct | Incorrect |
+| r1370_c1 | Petra | Shoulder extension | −30° | Arm to side | Correct |
+| r0634_c2 | Honza | Squat | −15° | Correct | Incorrect |
+| r1117_c3 | Honza | Shoulder extension | 90° | Arm to side | Correct |
+
+: Eight failure cases for unseen people on REHAB26-ViewAngles {#tbl-failures}
+
+# Discussion
+
+The three costs differ clearly in size. The person is the limit: about 20 points, against four to nine for the viewpoint and one to eight for the pose. Three results support this from different directions. Classifiers lose about 20 points on a new person whatever the pose model or architecture. Motion capture, the best pose possible, reaches only 74% on new people. And a detector that compares each person with their own correct repetitions reaches 87% to 91% with no training at all. The last result agrees with the argument of @janosova2026 for personalized models, and this project adds a measured size for the effect and a motion-capture control.
+
+The pose model still matters, but less than expected. InstantHMR nearly halves MediaPipe's joint-angle error and brings a classifier within one to two points of motion capture, so for this task pose quality is close to solved with the newer model. It also changes the published advice on camera placement: the finding that a 2D view beats single-camera 3D [@janosova2026] holds only for MediaPipe. The learned classifiers also outperform the published reference for unseen people on REHAB24-6, 66% to 72% against 58% [@katikar2026], which shows that learned features carry more information than fixed joint-angle ranges, though not enough to remove the person effect. The practical implication is that effort is best spent on fitting the system to the patient, for example by recording a few supervised correct repetitions as that patient's reference, and not on a better pose model or a larger general classifier.
+
+# Limitations
+
+The datasets contain fifteen healthy volunteers who acted out mistakes; real patients and real mistakes may differ. With ten and five people, the standard deviation across people is 5 to 10 points, so the ranking of the three costs is clear but differences of two or three points between pose models or classifiers are not established. The three costs were measured on different datasets and with different methods, so @tbl-costs compares magnitudes and is not one controlled experiment. The seen-people split shares each person's recordings between training and test, which makes it an upper bound for a per-patient system. The classifiers were not tuned. Motion capture and pose models place joints at slightly different points on the body, which inflates the absolute errors in @tbl-pose, though not the comparison between models. The cross-dataset test covers two exercises and cannot separate the effects of camera, room and performer.
+
+# Future Work
+
+With another two to three months, the next step would be to build and test the per-patient system that these results point to. The main experiment would measure how many supervised reference repetitions a new patient must record before accuracy recovers, comparing a same-person template detector with few-shot adaptation of the classifier. A second experiment would repeat the analysis on a clinical dataset with real patients, since acted mistakes are the weakest part of the evidence. A third would test whether fine-tuning the pose model on REHAB24-6 or fusing two cameras changes the person effect at all; the motion-capture result here suggests it would not.
+
+As a research study, the question, the literature and a first contribution are in place: a three-way decomposition of the error, a body-model pose method tested on rehabilitation data, and a cross-dataset test. Publication would need more people, real patients, tuned and stronger baselines, and statistical tests on the differences reported here.
+
+# References
+
+::: {#refs}
+:::

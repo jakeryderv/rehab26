@@ -1,0 +1,224 @@
+---
+title: "What limits judging rehabilitation exercises from one phone camera?"
+subtitle: "The pose, the viewpoint, or the person"
+author: "Jake Van Slyke"
+institute: "AAI 5303 Deep Learning I · Fall 2026"
+format:
+  beamer:
+    aspectratio: 169
+    pdf-engine: xelatex
+    theme: default
+    fontsize: 10pt
+    navigation: empty
+    include-in-header:
+      text: |
+        \usepackage{booktabs}
+        \definecolor{ink}{HTML}{191919}\definecolor{mp}{HTML}{257DE0}\definecolor{hmr}{HTML}{F47230}\definecolor{cap}{HTML}{00B894}
+        \setbeamercolor{frametitle}{fg=ink}\setbeamercolor{title}{fg=ink}\setbeamercolor{structure}{fg=hmr}
+        \setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+        \setbeamertemplate{footline}[frame number]
+        \setbeamertemplate{itemize items}[circle]
+---
+
+## The problem: a phone has to stand in for the therapist
+
+:::: {.columns}
+::: {.column width="55%"}
+- Patients do rehabilitation exercises at home with nobody watching
+- A phone could say whether each repetition was correct
+- The setting is restrictive: **one camera, placed roughly, at any angle**
+- Published result on unseen people: **58% balanced accuracy**, and motion capture only raised it to 60%
+:::
+::: {.column width="45%"}
+**So what is the limit?**
+
+| Candidate | Remedy |
+|:--|:--|
+| **Pose** is wrong | Better pose model |
+| **Viewpoint** is poor | Placement advice |
+| **Person** is new | Fit to the patient |
+:::
+::::
+
+## Two datasets that complement each other
+
+| | REHAB24-6 | REHAB26-ViewAngles |
+|:--|:--|:--|
+| People | 10 | 5 |
+| Exercises | 6 | 3 (2 shared) |
+| Clips (repetition × camera) | 2,144 | 4,995 |
+| Correct / incorrect | 53% / 47% | 50% / 50% |
+| Viewing angles | 2 cameras | 29 angles |
+| Ground-truth pose | **Motion capture** | None |
+| Mistake labels | Correct or incorrect | **Five named mistakes per exercise** |
+
+- One has ground truth, the other has viewpoints and mistake types. Neither is enough alone.
+
+## Approach: one experiment per candidate limit
+
+| Part | Dataset | What changes | Measure |
+|:--|:--|:--|:--|
+| **Pose** | REHAB24-6 | Pose model, against motion capture | Position and joint-angle error |
+| **Viewpoint** | REHAB26-ViewAngles | Viewing angle | Mistake detection accuracy |
+| **Person** | Both | Who and what the classifier was trained on | Balanced accuracy |
+
+**Pose sources**
+
+- \textcolor{mp}{\textbf{MediaPipe Pose}}: the established baseline, a keypoint model
+- \textcolor{hmr}{\textbf{InstantHMR}}: fits a full body model, claimed to run live on a phone
+- \textcolor{cap}{\textbf{Motion capture}}: the ceiling a perfect pose model would reach
+
+## Pose: InstantHMR is closer to motion capture for all ten people
+
+:::: {.columns}
+::: {.column width="54%"}
+![](../docs/figures/capstone/cell18_2.png){width=100%}
+:::
+::: {.column width="46%"}
+\footnotesize
+
+| Error | MediaPipe | InstantHMR |
+|:--|--:|--:|
+| 2D (% height) | 3.0 | **2.3** |
+| 3D (mm) | 87 | **60** |
+| Joint angle | 13.7° | **7.5°** |
+
+\normalsize
+
+- Widest gap at the arm: elbow 21° against 9°
+- Lighting and camera matter less than the model
+:::
+::::
+
+## Viewpoint: a poor angle costs MediaPipe nine points, InstantHMR four
+
+:::: {.columns}
+::: {.column width="60%"}
+![](../docs/figures/capstone/cell32_6.png){width=100%}
+:::
+::: {.column width="40%"}
+- Detector compares each person with **their own** correct repetitions
+- Accuracy 87% to 91% from any source
+- Published "2D beats 3D" **reverses** for InstantHMR: its depth is reliable, MediaPipe's is not
+- Worst views hide the working arm
+:::
+::::
+
+## Baseline and deep learning models
+
+:::: {.columns}
+::: {.column width="50%"}
+**Input, the same for every pose source**
+
+- 12 joints in 3D, 64 time steps
+- Centred on the hips, scaled by trunk length, turned to face forward
+- Label: correct or incorrect repetition
+
+**Reference points**
+
+- Published, unseen people: **58%**
+- Baseline here (MLP on MediaPipe, unseen people): **69%**
+:::
+::: {.column width="50%"}
+\footnotesize
+
+| Model | What it sees |
+|:--|:--|
+| **MLP** (baseline) | Summary statistics |
+| **1D CNN** | Sequence, 3 conv. blocks |
+| **BiGRU** | Sequence, 2 GRU layers |
+
+\normalsize
+
+- Keras, 30 epochs, AdamW, 3 seeds
+- 1,260 trained models in total
+- Score: **balanced accuracy**, mean across test people
+:::
+::::
+
+## Experiments: each one changes who or what the classifier trained on
+
+| Experiment | What changed | What happened |
+|:--|:--|:--|
+| Seen people | Every person in training and test | 86 to 94% |
+| Unseen people | One person held out | 66 to 72% |
+| Pose source | Motion capture replaces the camera | 74% |
+| Across datasets | Test on the other dataset | 58 to 67% |
+| Pooled | Second dataset added to training | 1 to 5 points gained |
+| Architecture | MLP, CNN or BiGRU | Within a few points everywhere |
+
+## Person: a new person costs about 20 points, whatever the model
+
+![](../docs/figures/capstone/partc_1.png){width=95%}
+
+- Filled: people seen in training. Open: unseen people. The three architectures agree.
+
+## Perfect poses would not fix it
+
+| Input, unseen people on REHAB24-6 | MLP | 1D CNN | BiGRU |
+|:--|--:|--:|--:|
+| \textcolor{cap}{\textbf{Motion capture}} | 74.3 | 74.2 | 74.2 |
+| \textcolor{hmr}{\textbf{InstantHMR}}, one camera | 73.4 | 71.8 | 71.9 |
+| \textcolor{mp}{\textbf{MediaPipe Pose}}, one camera | 69.1 | 67.4 | 66.3 |
+
+- Motion capture is the ceiling, and it is only 74%
+- InstantHMR is within 1 to 2 points of it; MediaPipe is 5 to 8 behind
+- Testing on the **other dataset** drops further, to 58 to 67%
+
+## Error analysis: new people's correct movement looks like a mistake
+
+:::: {.columns}
+::: {.column width="42%"}
+**Unseen people, REHAB26-ViewAngles**
+
+- Most named mistakes are caught: 12 of 15 at 77% or better
+- **Correct repetitions accepted only 49 to 59% of the time**
+- Leg lunge (REHAB24-6) is at chance: 51%
+- Viewing angle barely matters here: 66 to 72%
+:::
+::: {.column width="58%"}
+**Most confident failures** (all models and seeds wrong)
+
+\footnotesize
+
+| Person | Exercise | Truth | Predicted |
+|:--|:--|:--|:--|
+| Vasil | Shoulder ext. | Correct | Incorrect |
+| Terka | Squat | Correct | Incorrect |
+| Vasil | Arm abduction | Correct | Incorrect |
+| Mima | Arm abduction | Correct | Incorrect |
+| Honza | Squat | Correct | Incorrect |
+| Petra | Shoulder ext. | Arm to side | Correct |
+:::
+::::
+
+## Main finding: the person is the limit
+
+| Candidate limit | Cost in accuracy | Measured by |
+|:--|:--|:--|
+| **Person** | **18 to 22 points** | Seen against unseen people, both datasets |
+| Viewpoint | 4 to 9 points | Best against worst viewing angle |
+| Pose | 1 to 8 points | Motion capture against a pose model |
+
+- A detector that compares each person with **their own** correct repetitions reaches 87 to 91% with no training
+- A better pose model helps (InstantHMR nearly matches motion capture) but cannot close a 20-point gap
+- **Implication:** fit the system to the patient, with a few supervised reference repetitions
+
+## Limitations
+
+- **Healthy volunteers acting out mistakes**; real patients may differ
+- **Fifteen people in total**: spread across people is 5 to 10 points, so the ranking is clear but small differences are not
+- **The three costs come from different datasets and methods**: a comparison of magnitudes, not one controlled experiment
+- Classifiers were not tuned
+- Cross-dataset test covers only two exercises
+
+## Future work
+
+- **Build the per-patient system**: how many reference repetitions does a new patient need?
+- Few-shot adaptation of the classifier to a new person
+- Repeat on a clinical dataset with real patients
+- Test whether fine-tuning the pose model or fusing two cameras changes the person effect
+
+\vspace{1em}
+
+**Takeaway:** with a modern pose model, the camera is no longer the problem. The patient is.
