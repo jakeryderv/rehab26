@@ -26,6 +26,7 @@ instanthmr .npz: frames, kp3d (T, 70, 3: body-centred, camera axes, metres), kp2
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -213,7 +214,9 @@ def main():
     run_file = out_dir / "run.json"
     if run_file.exists() and json.loads(run_file.read_text()) != settings:
         sys.exit(f"{run_file} records different settings; use another --out or remove {out_dir}")
-    run_file.write_text(json.dumps(settings, indent=1))
+    tmp = run_file.with_suffix(f".{os.getpid()}.tmp")  # written whole, so shards starting together never read half
+    tmp.write_text(json.dumps(settings, indent=1))
+    os.replace(tmp, run_file)
 
     sizes, started, n_frames = {}, time.perf_counter(), 0
     for done, clip in enumerate(todo, 1):
