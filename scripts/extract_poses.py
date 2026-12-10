@@ -62,7 +62,7 @@ def read_frames(video, first, count, size):
     Stops early if the video ends first: a few REHAB24-6 labels run one frame past the end of the video.
     """
     w, h = size
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (first - 0.5) / FPS):.6f}", "-i", str(video),
+    cmd = ["ffmpeg", "-v", "error", "-threads", os.environ.get("FFMPEG_THREADS", "0"), "-ss", f"{max(0.0, (first - 0.5) / FPS):.6f}", "-i", str(video),
            "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
     try:

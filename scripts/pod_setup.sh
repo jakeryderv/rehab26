@@ -14,6 +14,9 @@ export UV_LINK_MODE=copy PATH="$HOME/.local/bin:$PATH"
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg git curl ca-certificates libgl1 libglib2.0-0 libegl1 libgles2
 command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh
+# The environments on the volume link to interpreters on the pod's own disk, which a new pod does not have yet.
+apt-get install -y -qq python3.12
+uv python install 3.11
 
 if [ ! -x "$ENVS/mediapipe/bin/python" ]; then
     uv venv --python 3.12 "$ENVS/mediapipe"
