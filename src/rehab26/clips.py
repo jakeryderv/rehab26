@@ -3,6 +3,7 @@
 Standard library only, so the pose-extraction script can import it from any environment.
 """
 import csv
+import os
 from pathlib import Path
 
 FPS = 30
@@ -56,9 +57,12 @@ def build_clips(dataset, data_root):
 
 
 def write_clips(clips, path):
+    """Write the index in one step, so processes that start together never see or leave half a file."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", newline="") as f:
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    with open(tmp, "w", newline="") as f:
         writer = csv.DictWriter(f, FIELDS)
         writer.writeheader()
         writer.writerows(clips)
+    os.replace(tmp, path)
