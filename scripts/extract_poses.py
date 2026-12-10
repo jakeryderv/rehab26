@@ -57,7 +57,10 @@ def probe_size(video):
 
 
 def read_frames(video, first, count, size):
-    """Yield `count` consecutive RGB frames starting at frame index `first` (frame-accurate seek)."""
+    """Yield up to `count` consecutive RGB frames starting at frame index `first` (frame-accurate seek).
+
+    Stops early if the video ends first: a few REHAB24-6 labels run one frame past the end of the video.
+    """
     w, h = size
     cmd = ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, (first - 0.5) / FPS):.6f}", "-i", str(video),
            "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
@@ -66,7 +69,7 @@ def read_frames(video, first, count, size):
         for _ in range(count):
             buf = proc.stdout.read(w * h * 3)
             if len(buf) != w * h * 3:
-                raise ValueError(f"{video}: decode ended early near frame {first}")
+                return
             yield np.frombuffer(buf, np.uint8).reshape(h, w, 3)
     finally:
         proc.stdout.close()
@@ -224,6 +227,11 @@ def main():
         size = sizes.setdefault(video, probe_size(video))
         result = model.run(clip_frames(video, clip, size, args.stride), clip, size, out_dir)
         n_frames += len(result["frames"])
+        expected = len(range(clip["first_frame"], clip["last_frame"] + 1, args.stride))
+        if len(result["frames"]) != expected:
+            if expected - len(result["frames"]) > 3 or not len(result["frames"]):
+                sys.exit(f"{clip['clip_id']}: read {len(result['frames'])} of {expected} frames from {video}")
+            print(f"{clip['clip_id']}: video ends {expected - len(result['frames'])} frame(s) early", flush=True)
         tmp = out_dir / f"{clip['clip_id']}.tmp.npz"
         np.savez_compressed(tmp, **result)
         tmp.rename(out_dir / f"{clip['clip_id']}.npz")
