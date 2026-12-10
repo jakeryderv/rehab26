@@ -1,17 +1,14 @@
-"""Batching, augmentation, and the training / evaluation loop shared by all experiments."""
-import math
+"""Batching, augmentation, and the training / evaluation loop shared by all experiments (Keras)."""
 import time
 from dataclasses import dataclass, field
 
+import keras
 import numpy as np
 import pandas as pd
-import torch
-import torch.nn as nn
 from sklearn.metrics import accuracy_score, f1_score, roc_auc_score
-from torch.utils.data import DataLoader, Dataset
 
 from .data import EX_INDEX
-from .models import build_model
+from .models import Augment, build_model, fit_scaler
 
 
 @dataclass
@@ -23,106 +20,37 @@ class TrainConfig:
     model_kwargs: dict = field(default_factory=dict)
 
 
-class RepDataset(Dataset):
-    """Unstandardized sequences (F, T), a one-hot exercise code, and the label."""
-
-    def __init__(self, seq, exercise_ids, y):
-        self.x = torch.as_tensor(np.ascontiguousarray(seq.transpose(0, 2, 1)), dtype=torch.float32)
-        self.ex = nn.functional.one_hot(torch.as_tensor([EX_INDEX[e] for e in exercise_ids]), 3).float()
-        self.y = torch.as_tensor(np.asarray(y), dtype=torch.float32)
-
-    def __len__(self):
-        return len(self.y)
-
-    def __getitem__(self, i):
-        return self.x[i], self.ex[i], self.y[i]
+def make_inputs(seq, exercise_ids, y, ex_index=EX_INDEX):
+    """Model inputs [sequences (N, T, F), one-hot exercise code] and labels (N, 1), as float32 arrays."""
+    ex = np.eye(len(ex_index), dtype="float32")[[ex_index[e] for e in exercise_ids]]
+    return [np.ascontiguousarray(seq, dtype="float32"), ex], np.asarray(y, "float32").reshape(-1, 1)
 
 
-def make_loaders(seq, meta, train_idx, val_idx, seed, batch_size=64):
-    ex, y = meta.exercise_id.values, meta.y.values
-    g = torch.Generator().manual_seed(seed)
-    train = DataLoader(RepDataset(seq[train_idx], ex[train_idx], y[train_idx]), batch_size=batch_size,
-                       shuffle=True, generator=g)
-    val = DataLoader(RepDataset(seq[val_idx], ex[val_idx], y[val_idx]), batch_size=512, shuffle=False)
-    return train, val
+def train_model(kind, seq, meta, train_idx, val_idx, seed, config=None, augment=None, ex_index=EX_INDEX):
+    """Train one model on one fold. Returns (per-epoch history, final validation probabilities, model).
 
-
-class Augment:
-    """Random training-time perturbations of a batch of unstandardized sequences (B, F, T).
-
-    time_warp: strength of a smooth random speed-up / slow-down within the repetition (0 disables).
-    jitter:    Gaussian noise, as a fraction of each feature's standard deviation.
-    rotate:    maximum rotation about the vertical axis in degrees. Only valid for coordinate features,
-               which are laid out as joint-major (x, y, z) triples.
-    scale:     maximum relative change in overall size. Coordinate features only.
+    `augment` is a dict of Augment settings (time_warp, jitter, rotate, scale) or None.
     """
-
-    def __init__(self, time_warp=0.0, jitter=0.0, rotate=0.0, scale=0.0, feature_std=None):
-        self.time_warp, self.jitter, self.rotate, self.scale = time_warp, jitter, rotate, scale
-        self.feature_std = feature_std
-
-    def __call__(self, x):
-        b, f, t = x.shape
-        if self.rotate or self.scale:
-            p = x.view(b, f // 3, 3, t)
-            theta = (torch.rand(b, 1, 1, device=x.device) * 2 - 1) * math.radians(self.rotate)
-            s = 1 + (torch.rand(b, 1, 1, device=x.device) * 2 - 1) * self.scale
-            c, sn = torch.cos(theta), torch.sin(theta)
-            px, py, pz = p[:, :, 0], p[:, :, 1], p[:, :, 2]
-            x = torch.stack([(c * px + sn * pz) * s, py * s, (-sn * px + c * pz) * s], dim=2).reshape(b, f, t)
-        if self.time_warp:
-            grid = torch.linspace(0, 1, t, device=x.device).expand(b, t)
-            amp = torch.rand(b, 1, device=x.device) * self.time_warp
-            phase = torch.rand(b, 1, device=x.device)
-            # monotonic for amp < 1: derivative is 1 + amp * cos(...)
-            pos = (grid + amp * torch.sin(2 * math.pi * (grid + phase)) / (2 * math.pi)
-                   - amp * torch.sin(2 * math.pi * phase) / (2 * math.pi)).clamp(0, 1) * (t - 1)
-            lo = pos.floor().long().clamp(max=t - 1)
-            hi = (lo + 1).clamp(max=t - 1)
-            w = (pos - lo).unsqueeze(1)
-            idx_lo, idx_hi = lo.unsqueeze(1).expand(b, f, t), hi.unsqueeze(1).expand(b, f, t)
-            x = x.gather(2, idx_lo) * (1 - w) + x.gather(2, idx_hi) * w
-        if self.jitter:
-            x = x + torch.randn_like(x) * self.jitter * self.feature_std[None, :, None]
-        return x
-
-
-def train_model(kind, seq, meta, train_idx, val_idx, seed, config=None, augment=None, device=None):
-    """Train one model on one fold. Returns (per-epoch history, final validation probabilities, model)."""
     config = config or TrainConfig()
-    device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    train_loader, val_loader = make_loaders(seq, meta, train_idx, val_idx, seed, config.batch_size)
-    model = build_model(kind, seq.shape[2], **config.model_kwargs).to(device)
-    model.fit_scaler(train_loader.dataset.x.to(device))
-    if augment is not None and augment.jitter:
-        augment.feature_std = train_loader.dataset.x.std(dim=(0, 2)).to(device)
-    opt = torch.optim.AdamW(model.parameters(), lr=config.lr, weight_decay=config.weight_decay)
-    loss_fn = nn.BCEWithLogitsLoss()
-    y_val = meta.y.values[val_idx]
-    history = []
-    for epoch in range(config.epochs):
-        model.train()
-        total, count = 0.0, 0
-        for x, ex, y in train_loader:
-            x, ex, y = x.to(device), ex.to(device), y.to(device)
-            if augment is not None:
-                x = augment(x)
-            opt.zero_grad()
-            loss = loss_fn(model(x, ex), y)
-            loss.backward()
-            opt.step()
-            total += loss.item() * len(y)
-            count += len(y)
-        model.eval()
-        with torch.no_grad():
-            logits = torch.cat([model(x.to(device), ex.to(device)) for x, ex, _ in val_loader]).cpu()
-        prob = torch.sigmoid(logits).numpy()
-        history.append(dict(epoch=epoch + 1, train_loss=total / count,
-                            val_loss=loss_fn(logits, torch.as_tensor(y_val, dtype=torch.float32)).item(),
-                            val_acc=accuracy_score(y_val, prob > 0.5)))
-    return pd.DataFrame(history), prob, model
+    keras.utils.set_random_seed(seed)
+    ex, y = meta.exercise_id.values, meta.y.values
+    x_train, y_train = make_inputs(seq[train_idx], ex[train_idx], y[train_idx], ex_index)
+    x_val, y_val = make_inputs(seq[val_idx], ex[val_idx], y[val_idx], ex_index)
+    layer = None
+    if augment:
+        std = x_train[0].std(axis=(0, 1)) if augment.get("jitter") else None
+        layer = Augment(**augment, feature_std=std, seed=seed)
+    model = build_model(kind, seq.shape[2], seq.shape[1], n_ex=len(ex_index), augment=layer, **config.model_kwargs)
+    fit_scaler(model, x_train[0])
+    model.compile(optimizer=keras.optimizers.AdamW(config.lr, weight_decay=config.weight_decay),
+                  loss=keras.losses.BinaryCrossentropy(from_logits=True),
+                  metrics=[keras.metrics.BinaryAccuracy(name="acc", threshold=0.0)])
+    fit = model.fit(x_train, y_train, validation_data=(x_val, y_val), epochs=config.epochs,
+                    batch_size=config.batch_size, shuffle=True, verbose=0)
+    history = pd.DataFrame(dict(epoch=np.arange(1, config.epochs + 1), train_loss=fit.history["loss"],
+                                val_loss=fit.history["val_loss"], val_acc=fit.history["val_acc"]))
+    logits = model.predict(x_val, batch_size=512, verbose=0).ravel()
+    return history, 1 / (1 + np.exp(-logits)), model
 
 
 def run_condition(name, kind, seq, meta, folds, seeds=(0, 1, 2), config=None, augment=None, verbose=True):
